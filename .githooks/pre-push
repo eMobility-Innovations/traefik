@@ -947,7 +947,17 @@ fi
 # checkout, and the suite runs exactly as it always did — same reasoning as every
 # other guard in this gate: one that fails for reasons unrelated to what it
 # checks is one people learn to bypass.
+_pp_runner_only_refusal() {
+  printf 'pre-push: speculative car %s requires runner admission; %s; deferred.\n' \
+    "$CLAUDE_TRAIN_RUNNER_ONLY_CAR" "$1" >&2
+  exit 125
+}
+
 GATE_RUN="$(command -v claude-gate-run 2>/dev/null || true)"
+if [ -n "${CLAUDE_TRAIN_RUNNER_ONLY_CAR:-}" ]; then
+  [ -n "$GATE_RUN" ] || _pp_runner_only_refusal "claude-gate-run is missing"
+  export CLAUDE_GATE_FORBID_LOCAL=1
+fi
 if [ -n "$GATE_RUN" ]; then
   set -- "$GATE_RUN" -- ./verify.sh
 else
@@ -1038,6 +1048,10 @@ if [ -n "$GATE_RUN" ] && { [ "$GATE_RC" -eq 126 ] || [ "$GATE_RC" -eq 127 ]; }; 
     printf '    If it ran on the gate runner, the usual cause is a toolchain the runner\n' >&2
     printf '    was never told to provision — give the repo a REPO-CONTRACT.toml.\n' >&2
   else
+    if [ -n "${CLAUDE_TRAIN_RUNNER_ONLY_CAR:-}" ]; then
+      if [ -n "$GATE_RECEIPT_DIR" ]; then rm -rf "$GATE_RECEIPT_DIR"; fi
+      _pp_runner_only_refusal "claude-gate-run could not be executed (exit $GATE_RC)"
+    fi
     printf '\npre-push: %s could not be executed (exit %s) — running the suite locally.\n' \
       "$GATE_RUN" "$GATE_RC" >&2
     ./verify.sh </dev/null
@@ -1045,6 +1059,9 @@ if [ -n "$GATE_RUN" ] && { [ "$GATE_RC" -eq 126 ] || [ "$GATE_RC" -eq 127 ]; }; 
   fi
 fi
 if [ -n "$GATE_RECEIPT_DIR" ]; then rm -rf "$GATE_RECEIPT_DIR"; fi
+if [ -n "${CLAUDE_TRAIN_RUNNER_ONLY_CAR:-}" ] && [ "$GATE_RC" -eq 86 ]; then
+  _pp_runner_only_refusal "claude-gate-run returned no runner verdict (exit $GATE_RC)"
+fi
 
 if [ "$GATE_RC" -eq 0 ]; then
   _pp_record_intent
