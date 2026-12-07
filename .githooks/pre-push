@@ -937,20 +937,29 @@ fi
 # THIS IS INERT UNTIL SOMEBODY TURNS IT ON. With no
 # ~/.config/claude-policy/gate-runner.json naming a runner with `enabled: true`
 # — the state of every machine until one is written, and nothing writes one
-# automatically — the wrapper execs the original argv and behaviour is
-# byte-identical to the line it replaced. That is deliberate: it lets every repo
-# adopt before anyone decides which machines offload, so no repo waits on a
-# rollout. `CLAUDE_GATE_CONFIG` overrides the path; `CLAUDE_GATE_REMOTE=0`
+# automatically — the wrapper runs the suite locally with queue controls removed.
+# Repos can adopt it before deciding which machines offload.
+# `CLAUDE_GATE_CONFIG` overrides the path; `CLAUDE_GATE_REMOTE=0`
 # disables remote for a single run without editing the file.
 #
-# ABSENT is also fine. `command -v` failing means this machine has no policy
-# checkout, and the suite runs exactly as it always did — same reasoning as every
-# other guard in this gate: one that fails for reasons unrelated to what it
-# checks is one people learn to bypass.
+# With no wrapper on PATH, the hook applies the same policy before local exec.
 _pp_runner_only_refusal() {
   printf 'pre-push: speculative car %s requires runner admission; %s; deferred.\n' \
     "$CLAUDE_TRAIN_RUNNER_ONLY_CAR" "$1" >&2
   exit 125
+}
+
+# The local fallback goes through the ONE suite-environment boundary, bin/gate_suite_env.py
+# (resolved via CLAUDE_POLICY_RUNTIME, which every merge-queue leg sets), so queue controls
+# this hook consumed (CLAUDE_PRIME_ON_PUSH, CLAUDE_GATE_*) never reach the suite. A host with
+# no policy checkout carries no queue controls either, and runs ./verify.sh as before.
+_pp_local_suite() {
+  _pp_cleaner="$(_policy_bin gate_suite_env.py)"
+  if [ -f "$_pp_cleaner" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$_pp_cleaner" ./verify.sh
+  else
+    ./verify.sh
+  fi
 }
 
 GATE_RUN="$(command -v claude-gate-run 2>/dev/null || true)"
@@ -961,7 +970,7 @@ fi
 if [ -n "$GATE_RUN" ]; then
   set -- "$GATE_RUN" -- ./verify.sh
 else
-  set -- ./verify.sh
+  set -- _pp_local_suite
 fi
 
 # ── ASK THE CLIENT TO SAY IT STARTED ─────────────────────────────────────────
@@ -1054,7 +1063,7 @@ if [ -n "$GATE_RUN" ] && { [ "$GATE_RC" -eq 126 ] || [ "$GATE_RC" -eq 127 ]; }; 
     fi
     printf '\npre-push: %s could not be executed (exit %s) — running the suite locally.\n' \
       "$GATE_RUN" "$GATE_RC" >&2
-    ./verify.sh </dev/null
+    _pp_local_suite </dev/null
     GATE_RC=$?
   fi
 fi
